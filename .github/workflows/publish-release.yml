@@ -1,0 +1,48 @@
+name: publish-release
+
+on:
+  push:
+    branches:
+      - 'release-staging/**'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify detached ECDSA P-384 signature and SHA-256 checksums
+        run: |
+          test -f staging/VERSION
+          cd dist-release
+          openssl dgst -sha256 -verify ../bastionlens-release.pub -signature SHA256SUMS.sig SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Publish signed artifacts to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(tr -d '[:space:]' < staging/VERSION)"
+          TAG="v${VERSION}"
+          MAIN_SHA="$(git rev-parse origin/main)"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-release/* --clobber
+          else
+            gh release create "${TAG}" dist-release/* \
+              --target "${MAIN_SHA}" \
+              --title "BastionLens Collector ${TAG}" \
+              --notes-file staging/RELEASE_NOTES.md \
+              --latest
+          fi
+
+      - name: Clean up ephemeral staging branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${GITHUB_REF_NAME}" || true
